@@ -3,12 +3,12 @@ package com.bettercontent.bettertinkerslootaffixes
 import net.minecraftforge.common.ForgeConfigSpec
 
 object TConAffixConfig {
-    private const val DEFAULT_HOSTILE_DROP_CHANCE = 0.01
-    private const val DEFAULT_FONT_DROP_CHANCE = 0.03
-    private const val DEFAULT_HOSTILE_CURRENCY_CHANCE = 0.01
-    private const val DEFAULT_FONT_CURRENCY_CHANCE = 0.04
-    private const val DEFAULT_CHEST_CACHE_CHANCE = 0.03
-    private const val DEFAULT_CHEST_CURRENCY_CHANCE = 0.03
+    private const val DEFAULT_HOSTILE_DROP_CHANCE = 0.015
+    private const val DEFAULT_FONT_DROP_CHANCE = 0.04
+    private const val DEFAULT_HOSTILE_CURRENCY_CHANCE = 0.10
+    private const val DEFAULT_FONT_CURRENCY_CHANCE = 0.16
+    private const val DEFAULT_CHEST_CACHE_CHANCE = 0.06
+    private const val DEFAULT_CHEST_CURRENCY_CHANCE = 0.15
     private val BLOCKED_MATERIALS = setOf(
         "tconstruct:blood", "tconstruct:clay", "tconstruct:honey",
         "tconstruct:end_rod", "tconstruct:ender_pearl", "tconstruct:enderslime_vine",
@@ -50,7 +50,7 @@ object TConAffixConfig {
         .defineInRange("hostileDropChance", DEFAULT_HOSTILE_DROP_CHANCE, 0.0, 1.0)
 
     val fontDropChance: ForgeConfigSpec.DoubleValue = builder
-        .comment("Chance for a player-killed hostile mob in a Font dimension to drop an origin part.")
+        .comment("Chance for an eligible kill in the Nether, Aether, or Bumblezone to drop an affixed part. Bumblezone uses the shared pool.")
         .defineInRange("fontDropChance", DEFAULT_FONT_DROP_CHANCE, 0.0, 1.0)
 
     val hostileCurrencyChance: ForgeConfigSpec.DoubleValue = builder
@@ -58,7 +58,7 @@ object TConAffixConfig {
         .defineInRange("hostileCurrencyChance", DEFAULT_HOSTILE_CURRENCY_CHANCE, 0.0, 1.0)
 
     val fontCurrencyChance: ForgeConfigSpec.DoubleValue = builder
-        .comment("Chance for a player-killed hostile mob in a Font dimension to drop one reforging currency.")
+        .comment("Chance for an eligible kill in the Nether, Aether, or Bumblezone to drop one reforging currency.")
         .defineInRange("fontCurrencyChance", DEFAULT_FONT_CURRENCY_CHANCE, 0.0, 1.0)
 
     val chestCacheChance: ForgeConfigSpec.DoubleValue = builder

@@ -130,9 +130,17 @@ object TConAffixValidation {
     private fun poolName(exclusive: Boolean): String = if (exclusive) "exclusive" else "themed"
 
     private fun validateModifiers() {
-        val ids = TConAffixRewards.affixPool.flatMap { it.modifiers }.map { it.id }.toSet()
+        val pool = TConAffixRewards.affixPool
+        val stats = pool.flatMap { it.stats }.map { it.stat }.toSet()
+        val invalidStats = stats.filter { numericAffixStat(it) == null }
+        if (invalidStats.isNotEmpty()) logger.error("Tinkers Construct Affixes will ignore unknown or nonnumeric stat rolls: {}", invalidStats)
+        val ids = pool.flatMap { it.modifiers }.map { it.id }.toSet()
         val invalid = ids.filter { id -> ModifierId.tryParse(id)?.let(ModifierManager.INSTANCE::contains) != true }
-        if (invalid.isEmpty()) logger.info("Tinkers Construct Affixes validated {} native modifier grants", ids.size)
-        else logger.error("Tinkers Construct Affixes will ignore unknown native modifier grants: {}", invalid.joinToString(", "))
+        val noPolicy = ids.filterNot(TConAffixRewards::hasGrantPolicy)
+        if (invalid.isNotEmpty()) logger.error("Tinkers Construct Affixes will ignore unknown native modifier grants: {}", invalid)
+        if (noPolicy.isNotEmpty()) logger.error("Tinkers Construct Affixes will ignore modifier grants without a tool policy: {}", noPolicy)
+        if (invalidStats.isEmpty() && invalid.isEmpty() && noPolicy.isEmpty()) {
+            logger.info("Tinkers Construct Affixes validated {} numeric stats and {} native modifier grants", stats.size, ids.size)
+        }
     }
 }

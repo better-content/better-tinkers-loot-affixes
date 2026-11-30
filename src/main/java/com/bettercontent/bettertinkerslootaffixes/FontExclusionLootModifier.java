@@ -11,16 +11,14 @@ import net.minecraftforge.common.loot.LootModifier;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Set;
-
 public final class FontExclusionLootModifier extends LootModifier {
     public static final Codec<FontExclusionLootModifier> CODEC = RecordCodecBuilder.create(instance -> codecStart(instance).apply(instance, FontExclusionLootModifier::new));
-    private static final Set<String> EXCLUDED_DIMENSIONS = Set.of("the_bumblezone:the_bumblezone", "rats:ratlantis");
+    private static final String EXCLUDED_DIMENSION = "rats:ratlantis";
 
     public FontExclusionLootModifier(LootItemCondition[] conditions) { super(conditions); }
 
     @Override protected @NotNull ObjectArrayList<ItemStack> doApply(ObjectArrayList<ItemStack> loot, LootContext context) {
-        if (!EXCLUDED_DIMENSIONS.contains(context.getLevel().dimension().location().toString())) return loot;
+        if (!EXCLUDED_DIMENSION.equals(context.getLevel().dimension().location().toString())) return loot;
         loot.removeIf(stack -> {
             var id = ForgeRegistries.ITEMS.getKey(stack.getItem());
             return (id != null && id.getNamespace().equals("better_tinkers_loot_affixes"))

@@ -33,8 +33,6 @@ internal object AffixCrafting {
     const val ORIGIN_TAG = "better_tinkers_loot_affixes_origin"
     const val PROVENANCE_TAG = "better_tinkers_loot_affixes_provenance"
     const val NATURAL_TAG = "better_tinkers_loot_affixes_natural"
-    const val DATA_VERSION_TAG = "better_tinkers_loot_affixes_data_version"
-    const val DATA_VERSION = 2
 
     fun canTarget(stack: ItemStack): Boolean = stack.count == 1 && profile(stack) != null
 
@@ -94,7 +92,6 @@ internal object AffixCrafting {
     fun stampNatural(stack: ItemStack, origin: AffixOrigin, provenance: String, random: RandomSource) {
         val affixes = TConAffixRewards.existingToolAffixes(stack)
         val tag = stack.orCreateTag
-        tag.putInt(DATA_VERSION_TAG, DATA_VERSION)
         tag.putString(ORIGIN_TAG, origin.id)
         tag.putString(PROVENANCE_TAG, provenance)
         tag.putBoolean(NATURAL_TAG, true)
@@ -196,9 +193,7 @@ internal object AffixCrafting {
             putString("tier_name", "mutated")
             putInt("tier", 0)
             putString("source_part", partId)
-            putString("stat", stat)
             val percent = 0.22 + random.nextDouble() * 0.10
-            putDouble("percent", percent)
             put("rolls", TConAffixRewards.rollList(listOf(stat to percent)))
         }
     }
@@ -216,7 +211,6 @@ internal object AffixCrafting {
 
     private fun markForged(stack: ItemStack, origin: AffixOrigin) {
         val tag = stack.orCreateTag
-        tag.putInt(DATA_VERSION_TAG, DATA_VERSION)
         tag.putString(ORIGIN_TAG, origin.id)
         tag.putBoolean(NATURAL_TAG, false)
     }

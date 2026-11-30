@@ -13,6 +13,7 @@ import slimeknights.tconstruct.library.modifiers.util.ModifierDeferredRegister
 import slimeknights.tconstruct.library.module.ModuleHookMap
 import slimeknights.tconstruct.library.tools.nbt.IToolContext
 import slimeknights.tconstruct.library.tools.nbt.IToolStackView
+import slimeknights.tconstruct.library.tools.stat.INumericToolStat
 import slimeknights.tconstruct.library.tools.stat.ModifierStatsBuilder
 import slimeknights.tconstruct.library.tools.stat.ToolStatId
 import slimeknights.tconstruct.library.tools.stat.ToolStats
@@ -26,9 +27,12 @@ object AffixModifiers {
     val OWNED_MODIFIERS_KEY = ResourceLocation(TConAffixesMod.MOD_ID, "owned_modifiers")
 }
 
+internal fun numericAffixStat(id: String): INumericToolStat<*>? =
+    ToolStatId.tryParse(id)?.let(ToolStats::getToolStat) as? INumericToolStat<*>
+
 internal object AffixAttackSpeed {
     fun attributeBonus(baseAttackSpeed: Double, multiplier: Float): Double =
-        if (multiplier > 0.0f && multiplier != 1.0f) baseAttackSpeed * (multiplier - 1.0f) else 0.0
+        if (multiplier.isFinite() && multiplier > 0.0f && multiplier != 1.0f) baseAttackSpeed * (multiplier - 1.0f) else 0.0
 }
 
 internal class AffixStatsModifier : Modifier(), ToolStatsModifierHook, AttributesModifierHook {
@@ -52,11 +56,11 @@ internal class AffixStatsModifier : Modifier(), ToolStatsModifierHook, Attribute
             // below instead, where TCon's broken-tool attribute gate is authoritative.
             if (statId == ATTACK_SPEED_STAT) return@forEach
             val multiplier = multipliers.getFloat(statId)
-            if (multiplier <= 0.0f || multiplier == 1.0f) return@forEach
-            val stat = ToolStats.getToolStat(ToolStatId.tryParse(statId) ?: return@forEach)
-            val numeric = stat as? slimeknights.tconstruct.library.tools.stat.INumericToolStat<*> ?: return@forEach
-            if (!numeric.supports(context.item)) return@forEach
-            builder.multiplier(numeric, multiplier.toDouble())
+            if (!multiplier.isFinite() || multiplier <= 0.0f || multiplier == 1.0f) return@forEach
+            val stat = numericAffixStat(statId) ?: return@forEach
+            if (!stat.supports(context.item)) return@forEach
+            // The native multiplier cache alone does not change the built stat.
+            stat.multiplyAll(builder, multiplier.toDouble())
         }
     }
 
@@ -66,7 +70,7 @@ internal class AffixStatsModifier : Modifier(), ToolStatsModifierHook, Attribute
         slot: EquipmentSlot,
         consumer: BiConsumer<net.minecraft.world.entity.ai.attributes.Attribute, AttributeModifier>
     ) {
-        if (slot != EquipmentSlot.MAINHAND || tool.isBroken) return
+        if (slot != EquipmentSlot.MAINHAND || tool.isBroken || !ToolStats.ATTACK_SPEED.supports(tool.item)) return
         val multiplier = tool.persistentData.getCompound(AffixModifiers.MULTIPLIERS_KEY).getFloat(ATTACK_SPEED_STAT)
         val bonus = AffixAttackSpeed.attributeBonus(tool.stats.get(ToolStats.ATTACK_SPEED).toDouble(), multiplier)
         if (bonus != 0.0) {

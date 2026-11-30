@@ -15,7 +15,15 @@ import net.minecraftforge.event.entity.living.MobSpawnEvent
 import net.minecraftforge.eventbus.api.SubscribeEvent
 
 object GlobalAffixLoot {
-    private val noRewardDimensions = setOf("the_bumblezone:the_bumblezone", "rats:ratlantis")
+    private val ratlantis = ResourceLocation("rats", "ratlantis")
+
+    internal data class KillDropRates(val part: Double, val currency: Double)
+
+    internal fun killDropRates(dimension: ResourceLocation): KillDropRates? = when {
+        dimension == ratlantis -> null
+        AffixOrigins.usesFontDropRates(dimension) -> KillDropRates(TConAffixConfig.fontDropChance(), TConAffixConfig.fontCurrencyChance())
+        else -> KillDropRates(TConAffixConfig.hostileDropChance(), TConAffixConfig.hostileCurrencyChance())
+    }
 
     @SubscribeEvent
     fun onFinalizeSpawn(event: MobSpawnEvent.FinalizeSpawn) {
@@ -26,19 +34,18 @@ object GlobalAffixLoot {
     fun onLivingDrops(event: LivingDropsEvent) {
         val level = event.entity.level()
         if (level.isClientSide || event.entity !is Mob || event.entity.type.category != net.minecraft.world.entity.MobCategory.MONSTER) return
-        if (level.dimension().location().toString() in noRewardDimensions) return
         val killer = event.source.entity as? ServerPlayer ?: return
         if (!AffixKillEligibility.isEligible(event.entity as Mob, killer)) return
-        val origin = AffixOrigins.fromDimension(level.dimension().location())
-        val partChance = if (origin == AffixOrigin.GLOBAL) TConAffixConfig.hostileDropChance() else TConAffixConfig.fontDropChance()
-        if (level.random.nextDouble() < partChance) {
+        val dimension = level.dimension().location()
+        val rates = killDropRates(dimension) ?: return
+        val origin = AffixOrigins.fromDimension(dimension)
+        if (level.random.nextDouble() < rates.part) {
             val entityId = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(event.entity.type)?.toString() ?: "monster"
             TConAffixRewards.rollAffixedPart(level.random, origin, entityId)?.let { part ->
                 event.drops += ItemEntity(level, event.entity.x, event.entity.y, event.entity.z, part)
             }
         }
-        val currencyChance = if (origin == AffixOrigin.GLOBAL) TConAffixConfig.hostileCurrencyChance() else TConAffixConfig.fontCurrencyChance()
-        if (level.random.nextDouble() < currencyChance) {
+        if (level.random.nextDouble() < rates.currency) {
             val currency = rollKillCurrency(level.random)
             event.drops += ItemEntity(level, event.entity.x, event.entity.y, event.entity.z, AffixItems.stack(currency))
             if (currency == AffixCurrencyType.PRESERVE_PREFIXES || currency == AffixCurrencyType.PRESERVE_SUFFIXES) {

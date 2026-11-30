@@ -22,15 +22,20 @@ import slimeknights.tconstruct.library.materials.definition.IMaterial
 import slimeknights.tconstruct.library.materials.definition.MaterialId
 import slimeknights.tconstruct.library.modifiers.ModifierId
 import slimeknights.tconstruct.library.modifiers.ModifierManager
+import slimeknights.tconstruct.library.recipe.tinkerstation.ITinkerStationContainer
+import slimeknights.tconstruct.library.tools.item.IModifiable
+import slimeknights.tconstruct.library.tools.definition.module.material.ToolPartsHook
+import slimeknights.tconstruct.library.tools.nbt.StatsNBT
 import slimeknights.tconstruct.library.tools.nbt.ToolStack
+import slimeknights.tconstruct.library.tools.part.IToolPart
 import slimeknights.tconstruct.library.tools.part.ToolPartItem
 import kotlin.math.roundToInt
 
 object TConAffixRewards {
     private const val TCON_MODID = "tconstruct"
     internal const val AFFIXES_TAG = "better_tinkers_loot_affixes_affixes"
-    private const val TIC_MATERIALS_TAG = "tic_materials"
-    private const val TIC_STATS_TAG = "tic_stats"
+    internal const val SOURCE_AFFIXES_TAG = "better_tinkers_loot_affixes_part_sources"
+    internal const val SOURCE_SLOT = "source_slot"
 
     private const val MAX_PREFIXES = 3
     private const val MAX_SUFFIXES = 3
@@ -331,10 +336,12 @@ object TConAffixRewards {
 
     @SubscribeEvent
     fun onItemCrafted(event: PlayerEvent.ItemCraftedEvent) {
-        if (!ModList.get().isLoaded(TCON_MODID)) return
+        if (event.entity.level().isClientSide || !ModList.get().isLoaded(TCON_MODID)) return
         val result = event.crafting
-        if (!looksLikeTConTool(result)) return
-        transferAffixes(result, collectInputStacks(event.inventory))
+        if (!isBuiltTConTool(result)) return
+        val station = event.inventory as? ITinkerStationContainer
+        if (station == null) transferAffixes(result, collectInputStacks(event.inventory))
+        else transferStationAffixes(result, station)
     }
 
     @SubscribeEvent
@@ -535,20 +542,6 @@ object TConAffixRewards {
         else -> 2
     }
 
-    internal fun createAffix(stat: String, percent: Double, sourcePart: String): CompoundTag {
-        return CompoundTag().apply {
-            putString("id", "legacy:$stat")
-            putString("name", statDisplayName(stat))
-            putString("kind", AffixKind.PREFIX.id)
-            putString("tier_name", "legacy")
-            putInt("tier", 0)
-            putString("source_part", sourcePart)
-            putString("stat", stat)
-            putDouble("percent", percent)
-            put("rolls", rollList(listOf(stat to percent)))
-        }
-    }
-
     internal fun createAffix(definition: AffixDefinition, tier: Tier, sourcePart: String, random: RandomSource): CompoundTag {
         val rolls = definition.stats.map { line ->
             val percent = randomPercent(random, tier.minPercent, tier.maxPercent) * line.scale
@@ -562,10 +555,6 @@ object TConAffixRewards {
             putString("tier_name", tier.name)
             putInt("tier", tier.rank)
             putString("source_part", sourcePart)
-            if (rolls.size == 1) {
-                putString("stat", rolls.single().first)
-                putDouble("percent", rolls.single().second)
-            }
             put("rolls", rollList(rolls))
             if (definition.modifiers.isNotEmpty()) {
                 put("modifier_grants", modifierList(definition.modifiers))
@@ -573,26 +562,106 @@ object TConAffixRewards {
         }
     }
 
-    internal fun transferAffixes(result: ItemStack, inputs: Iterable<ItemStack>): Boolean {
-        val existingAffixes = existingToolAffixes(result)
-        val rawInputAffixes = inputs
-            .filterNot(::looksLikeTConTool)
-            .flatMap(::existingToolAffixes)
-        if (rawInputAffixes.isEmpty()) return false
-        val replacingParts = rawInputAffixes
-            .mapNotNull { it.getString("source_part").takeIf(String::isNotBlank) }
-            .toSet()
-        val inputAffixes = rawInputAffixes.mapNotNull { filterAffixForTool(it, result) }
+    private fun transferStationAffixes(result: ItemStack, inventory: ITinkerStationContainer) {
+        val layout = partLayout(result)
+        val original = inventory.tinkerableStack
+        val after = ToolStack.from(result)
+        if (original.isEmpty) {
+            val parts = layout.indices.mapNotNull { slot ->
+                val input = inventory.getInput(slot)
+                val part = input.item as? IToolPart ?: return@mapNotNull null
+                if (input.isEmpty || partId(input.item) != layout[slot] || slot >= after.materials.size() ||
+                    !after.getMaterial(slot).sameVariant(part.getMaterial(input))) null else slot to input
+            }.toMap()
+            replacePartAffixes(result, layout, parts)
+            return
+        }
+        // Forge fires before inputs are consumed. Use the material transition TCon actually
+        // committed, not the input position alone: matching duplicate parts can be in either slot,
+        // and an identical material can be consumed purely for repair without replacing the part.
+        if (original.item != result.item || !isBuiltTConTool(original)) return
+        val before = ToolStack.from(original)
+        if (before.materials.size() != after.materials.size()) return
+        val changed = (0 until after.materials.size()).singleOrNull { slot ->
+            !before.getMaterial(slot).sameVariant(after.getMaterial(slot).variant)
+        } ?: return
+        val input = (0 until inventory.inputCount).map(inventory::getInput).filterNot(ItemStack::isEmpty).singleOrNull() ?: return
+        val part = input.item as? IToolPart ?: return
+        if (partId(input.item) != layout.getOrNull(changed) || !after.getMaterial(changed).sameVariant(part.getMaterial(input))) return
+        replacePartAffixes(result, layout, mapOf(changed to input))
+    }
 
-        val merged = mergeAffixes(existingAffixes, inputAffixes, replacingParts)
-        writeToolAffixes(result, merged)
-        applyAffixEffects(result, merged)
+    internal fun transferAffixes(result: ItemStack, inputs: Iterable<ItemStack>): Boolean {
+        if (!isBuiltTConTool(result)) return false
+        val layout = partLayout(result)
+        val parts = mutableMapOf<Int, ItemStack>()
+        inputs.forEachIndexed { index, input ->
+            if (input.isEmpty || input.item !is IToolPart) return@forEachIndexed
+            val id = partId(input.item)
+            val slot = index.takeIf { it !in parts && layout.getOrNull(it) == id }
+                ?: layout.indices.singleOrNull { it !in parts && layout[it] == id }
+            if (slot != null) parts[slot] = input
+        }
+        return replacePartAffixes(result, layout, parts)
+    }
+
+    private fun partLayout(result: ItemStack): List<String> = ToolPartsHook.parts(ToolStack.from(result).definition)
+        .map { partId(it.asItem()) }
+
+    private fun partId(item: Item): String = ForgeRegistries.ITEMS.getKey(item)?.toString().orEmpty()
+
+    private fun replacePartAffixes(result: ItemStack, layout: List<String>, replacements: Map<Int, ItemStack>): Boolean {
+        if (replacements.isEmpty()) return false
+        val original = readAffixes(result, SOURCE_AFFIXES_TAG)
+        val incoming = replacements.toSortedMap().flatMap { (slot, part) ->
+            existingToolAffixes(part).onEach { it.putString("source_part", layout[slot]); it.putInt(SOURCE_SLOT, slot) }
+        }
+        if (original.isEmpty() && incoming.isEmpty()) return false
+        val source = mergePartSources(layout, original, incoming, replacements.keys)
+        // Keep source rolls, including currently inactive hybrid lines. Re-evaluate all surviving
+        // sources against the finished tool, rather than adding/subtracting from its old stats.
+        val stats = if (source.isEmpty()) StatsNBT.EMPTY else unaffixedStats(result)
+        val active = source.mapNotNull { filterAffixForTool(it, result, stats) }
+        writeAffixes(result, SOURCE_AFFIXES_TAG, source)
+        writeToolAffixes(result, active)
+        applyAffixEffects(result, active)
         return true
     }
 
-    internal fun filterAffixForTool(affix: CompoundTag, result: ItemStack): CompoundTag? {
-        val stats = result.tag?.getCompound(TIC_STATS_TAG) ?: return null
-        val filteredRolls = rolls(affix).filter { (stat, _) -> stats.contains(stat, Tag.TAG_ANY_NUMERIC.toInt()) }
+    internal fun mergePartSources(layout: List<String>, existing: List<CompoundTag>, incoming: List<CompoundTag>,
+                                  replacingSlots: Set<Int>): List<CompoundTag> {
+        fun slot(affix: CompoundTag): Int? = affix.getInt(SOURCE_SLOT).takeIf {
+            affix.contains(SOURCE_SLOT, Tag.TAG_INT.toInt()) && layout.getOrNull(it) == affix.getString("source_part")
+        }
+        val remaining = existing.filter { affix -> slot(affix)?.let { it !in replacingSlots } == true }
+        val added = incoming.filter { affix -> slot(affix)?.let { it in replacingSlots } == true }
+        return (remaining + added).sortedBy { it.getInt(SOURCE_SLOT) }.map(CompoundTag::copy)
+    }
+
+    private fun unaffixedStats(result: ItemStack): StatsNBT {
+        val tool = ToolStack.from(result)
+        val upgrades = tool.getUpgrades()
+        var ordinary = upgrades
+        val driver = AffixModifiers.STAT_DRIVER.id
+        val driverLevel = upgrades.getLevel(driver)
+        if (driverLevel > 0) ordinary = ordinary.withoutModifier(driver, driverLevel)
+        ownedModifierLevels(tool).forEach { (id, owned) ->
+            val modifier = ModifierId.tryParse(id) ?: return@forEach
+            val level = minOf(owned, ordinary.getLevel(modifier))
+            if (level > 0) ordinary = ordinary.withoutModifier(modifier, level)
+        }
+        if (ordinary === upgrades) return tool.stats
+        // A previous grant can itself affect stats. Eligibility for the new sources must use the
+        // final materials and ordinary upgrades, not the previous affix projection on the recipe result.
+        return tool.copy().also { it.setUpgrades(ordinary) }.stats
+    }
+
+    private fun filterAffixForTool(affix: CompoundTag, result: ItemStack, stats: StatsNBT): CompoundTag? {
+        val filteredRolls = rolls(affix).filter { (id, percent) ->
+            val stat = numericAffixStat(id)
+            // TCon elides default-valued stats from NBT, so tag presence is not eligibility.
+            stat != null && stat.supports(result.item) && stats.get(stat).toDouble() > 0.0 && validRoll(percent)
+        }
         val filteredModifiers = grantedModifiers(affix).filter { grant ->
             val id = ModifierId.tryParse(grant.id)
             id != null && ModifierManager.INSTANCE.contains(id) && modifierApplicable(grant.id, result)
@@ -600,64 +669,55 @@ object TConAffixRewards {
         if (filteredRolls.isEmpty() && filteredModifiers.isEmpty()) return null
         return affix.copy().apply {
             put("rolls", rollList(filteredRolls))
-            if (filteredRolls.size == 1) {
-                putString("stat", filteredRolls.single().first)
-                putDouble("percent", filteredRolls.single().second)
-            } else {
-                remove("stat")
-                remove("percent")
-            }
             if (filteredModifiers.isEmpty()) remove("modifier_grants")
             else put("modifier_grants", modifierList(filteredModifiers))
         }
     }
 
-    internal fun modifierApplicable(id: String, stack: ItemStack): Boolean {
-        if (id == "tconstruct:sinistral") {
-            return stack.`is`(itemTag("modifiable/ranged/crossbows")) && stack.`is`(itemTag("modifiable/interactable/left"))
+    // Alternatives are ORed; tags within one alternative must all match. A new affix may reuse
+    // any registered stat or existing grant rule; only genuinely new grants need a tool policy.
+    private val grantPolicies = buildMap<String, List<List<String>>> {
+        fun rule(ids: List<String>, vararg alternatives: String) {
+            ids.forEach { id -> put("tconstruct:$id", alternatives.map(::listOf)) }
         }
-        val anyTags = when (id) {
-            "tconstruct:magnetic" -> listOf("modifiable/melee/weapon", "modifiable/harvest", "modifiable/armor/worn")
-            "tconstruct:autosmelt" -> listOf("modifiable/harvest", "modifiable/fishing_rods")
-            "tconstruct:exchanging", "tconstruct:momentum", "tconstruct:dwarven" -> listOf("modifiable/harvest")
-            "tconstruct:severing", "tconstruct:pierce" -> listOf("modifiable/melee", "modifiable/ranged/launcher")
-            "tconstruct:sweeping_edge" -> listOf("modifiable/melee/sword")
-            "tconstruct:fiery", "tconstruct:freezing" -> listOf(
-                "modifiable/melee", "modifiable/ranged/bows", "modifiable/fishing_rods", "modifiable/armor/worn", "modifiable/shields"
-            )
-            "tconstruct:scope" -> listOf("modifiable/interactable/charge")
-            "tconstruct:soulspeed" -> listOf("modifiable/armor/boots")
-            "tconstruct:reflecting" -> listOf("modifiable/shields")
-            "tconstruct:shield_strap" -> listOf("modifiable/armor/leggings")
-            "tconstruct:offhanded" -> listOf("modifiable/interactable/charge/modifier")
-            else -> return false
-        }
-        return anyTags.any { stack.`is`(itemTag(it)) }
+        rule(listOf("magnetic"), "melee/weapon", "harvest", "armor/worn")
+        rule(listOf("autosmelt"), "harvest", "fishing_rods")
+        rule(listOf("exchanging", "momentum", "dwarven"), "harvest")
+        rule(listOf("severing", "pierce"), "melee", "ranged/launcher")
+        rule(listOf("sweeping_edge"), "melee/sword")
+        rule(listOf("fiery", "freezing"), "melee", "ranged/bows", "fishing_rods", "armor/worn", "shields")
+        rule(listOf("scope"), "interactable/charge")
+        rule(listOf("soulspeed"), "armor/boots")
+        rule(listOf("reflecting"), "shields")
+        rule(listOf("shield_strap"), "armor/leggings")
+        rule(listOf("offhanded"), "interactable/charge/modifier")
+        put("tconstruct:sinistral", listOf(listOf("ranged/crossbows", "interactable/left")))
     }
 
-    private fun itemTag(path: String): TagKey<Item> = TagKey.create(Registries.ITEM, ResourceLocation("tconstruct", path))
-
-    internal fun mergeAffixes(
-        existing: List<CompoundTag>,
-        input: List<CompoundTag>,
-        replacingParts: Set<String> = input.mapNotNull { it.getString("source_part").takeIf(String::isNotBlank) }.toSet()
-    ): List<CompoundTag> {
-        return buildList {
-            existing
-                .filterNot { it.getString("source_part") in replacingParts }
-                .forEach { add(it.copy()) }
-            input.forEach { add(it.copy()) }
-        }
+    // Resolve registry tags only when an actual tool is checked; pure affix operations do not
+    // require Minecraft registries to have bootstrapped yet.
+    private val grantRequirements by lazy {
+        grantPolicies.mapValues { (_, alternatives) -> alternatives.map { tags -> tags.map(::modifiableTag) } }
     }
+
+    private fun modifiableTag(path: String): TagKey<Item> = TagKey.create(Registries.ITEM, ResourceLocation("tconstruct", "modifiable/$path"))
+
+    internal fun hasGrantPolicy(id: String): Boolean = id in grantPolicies
+
+    internal fun modifierApplicable(id: String, stack: ItemStack): Boolean =
+        grantRequirements[id]?.any { alternative -> alternative.all { stack.`is`(it) } } == true
+
+    private fun validRoll(percent: Double): Boolean = percent.isFinite() && percent > -1.0
 
     internal fun multiplierTag(affixes: List<CompoundTag>): CompoundTag {
         return CompoundTag().apply {
             affixes
                 .flatMap(::rolls)
+                .filter { validRoll(it.second) }
                 .groupBy { it.first }
                 .forEach { (stat, statRolls) ->
-                    val multiplier = statRolls.fold(1.0) { acc, (_, percent) -> acc * (1.0 + percent) }
-                    putFloat(stat, multiplier.toFloat())
+                    val multiplier = statRolls.fold(1.0) { acc, (_, percent) -> acc * (1.0 + percent) }.toFloat()
+                    if (multiplier.isFinite() && multiplier > 0.0f) putFloat(stat, multiplier)
                 }
         }
     }
@@ -670,21 +730,28 @@ object TConAffixRewards {
         return stacks
     }
 
-    internal fun existingToolAffixes(stack: ItemStack): List<CompoundTag> {
-        val tag = stack.tag ?: return emptyList()
-        if (!tag.contains(AFFIXES_TAG, Tag.TAG_LIST.toInt())) return emptyList()
-        val list = tag.getList(AFFIXES_TAG, Tag.TAG_COMPOUND.toInt())
+    internal fun existingToolAffixes(stack: ItemStack): List<CompoundTag> = readAffixes(stack, AFFIXES_TAG)
+
+    private fun readAffixes(stack: ItemStack, key: String): List<CompoundTag> {
+        val list = stack.tag?.getList(key, Tag.TAG_COMPOUND.toInt()) ?: return emptyList()
         return buildList {
             for (index in 0 until list.size) {
-                add(list.getCompound(index).copy())
+                val affix = list.getCompound(index)
+                if (affix.contains("rolls", Tag.TAG_LIST.toInt())) add(affix.copy())
             }
         }
     }
 
-    internal fun writeToolAffixes(stack: ItemStack, affixes: List<CompoundTag>) {
+    internal fun writeToolAffixes(stack: ItemStack, affixes: List<CompoundTag>) = writeAffixes(stack, AFFIXES_TAG, affixes)
+
+    private fun writeAffixes(stack: ItemStack, key: String, affixes: List<CompoundTag>) {
+        if (affixes.isEmpty()) {
+            stack.tag?.remove(key)
+            return
+        }
         val list = ListTag()
         affixes.forEach { list.add(it.copy()) }
-        stack.orCreateTag.put(AFFIXES_TAG, list)
+        stack.orCreateTag.put(key, list)
     }
 
     internal fun grantedModifiers(affix: CompoundTag): List<ModifierGrant> {
@@ -711,7 +778,7 @@ object TConAffixRewards {
     }
 
     internal fun applyAffixEffects(stack: ItemStack, nextAffixes: List<CompoundTag>) {
-        if (!looksLikeTConTool(stack)) return
+        if (!isBuiltTConTool(stack)) return
         val next = aggregateGrantedModifierLevels(nextAffixes).filterKeys { id ->
             val modifierId = ModifierId.tryParse(id)
             modifierId != null && modifierId != AffixModifiers.STAT_DRIVER.id && ModifierManager.INSTANCE.contains(modifierId)
@@ -723,24 +790,23 @@ object TConAffixRewards {
         else tool.persistentData.put(AffixModifiers.MULTIPLIERS_KEY, multipliers)
         writeOwnedModifierLevels(tool, next)
 
+        val statDriver = AffixModifiers.STAT_DRIVER.id
+        var upgrades = tool.getUpgrades()
         (previous.keys + next.keys).forEach { id ->
             val modifierId = ModifierId.tryParse(id) ?: return@forEach
-            if (!ModifierManager.INSTANCE.contains(modifierId)) return@forEach
-            val currentLevel = tool.getUpgrades().getLevel(modifierId)
+            if (modifierId == statDriver || !ModifierManager.INSTANCE.contains(modifierId)) return@forEach
+            val currentLevel = upgrades.getLevel(modifierId)
             val delta = ownedLevelDelta(currentLevel, previous[id] ?: 0, next[id] ?: 0)
-            when {
-                delta > 0 -> tool.addModifier(modifierId, delta)
-                delta < 0 && currentLevel > 0 -> tool.removeModifier(modifierId, minOf(-delta, currentLevel))
-            }
+            if (delta > 0) upgrades = upgrades.withModifier(modifierId, delta)
+            else if (delta < 0) upgrades = upgrades.withoutModifier(modifierId, -delta)
         }
 
-        val statDriver = AffixModifiers.STAT_DRIVER.id
-        val driverLevel = tool.getUpgrades().getLevel(statDriver)
-        when {
-            !multipliers.isEmpty && driverLevel == 0 -> tool.addModifier(statDriver, 1)
-            multipliers.isEmpty && driverLevel > 0 -> tool.removeModifier(statDriver, driverLevel)
-            else -> tool.rebuildStats()
-        }
+        val driverLevel = upgrades.getLevel(statDriver)
+        val desired = if (multipliers.isEmpty) 0 else 1
+        if (driverLevel < desired) upgrades = upgrades.withModifier(statDriver, desired - driverLevel)
+        else if (driverLevel > desired) upgrades = upgrades.withoutModifier(statDriver, driverLevel - desired)
+        // One rebuild from the final grant set avoids intermediate stats and scales with more grants.
+        tool.setUpgrades(upgrades)
     }
 
     internal fun ownedLevelDelta(currentLevel: Int, storedOwnedLevel: Int, desiredOwnedLevel: Int): Int {
@@ -766,18 +832,14 @@ object TConAffixRewards {
     }
 
     internal fun rolls(affix: CompoundTag): List<Pair<String, Double>> {
-        if (affix.contains("rolls", Tag.TAG_LIST.toInt())) {
-            val list = affix.getList("rolls", Tag.TAG_COMPOUND.toInt())
-            return buildList {
-                for (index in 0 until list.size) {
-                    val roll = list.getCompound(index)
-                    add(roll.getString("stat") to roll.getDouble("percent"))
-                }
+        val list = affix.getList("rolls", Tag.TAG_COMPOUND.toInt())
+        return buildList {
+            for (index in 0 until list.size) {
+                val roll = list.getCompound(index)
+                val stat = roll.getString("stat")
+                if (stat.isNotBlank() && roll.contains("percent", Tag.TAG_DOUBLE.toInt())) add(stat to roll.getDouble("percent"))
             }
         }
-        val stat = affix.getString("stat")
-        if (stat.isBlank()) return emptyList()
-        return listOf(stat to affix.getDouble("percent"))
     }
 
     internal fun definition(id: String): AffixDefinition? = affixPool.firstOrNull { it.id == id }
@@ -787,11 +849,8 @@ object TConAffixRewards {
         return allPartProfiles.firstOrNull { it.itemId == id }
     }
 
-    internal fun looksLikeTConTool(stack: ItemStack): Boolean {
-        if (stack.isEmpty) return false
-        val tag = stack.tag ?: return false
-        return tag.contains(TIC_MATERIALS_TAG, Tag.TAG_LIST.toInt()) || tag.contains(TIC_STATS_TAG, Tag.TAG_COMPOUND.toInt())
-    }
+    private fun isBuiltTConTool(stack: ItemStack): Boolean =
+        !stack.isEmpty && stack.item is IModifiable && ToolStack.isInitialized(stack)
 
     private fun affix(
         id: String,

@@ -10,6 +10,7 @@ internal enum class AffixOrigin(val id: String) {
 }
 
 internal object AffixOrigins {
+    private val bumblezone = ResourceLocation("the_bumblezone", "the_bumblezone")
     private val dimensions = mapOf(
         ResourceLocation.tryParse("minecraft:the_nether")!! to AffixOrigin.NETHER,
         ResourceLocation.tryParse("aether:the_aether")!! to AffixOrigin.AETHER
@@ -43,6 +44,9 @@ internal object AffixOrigins {
     )
 
     fun fromDimension(dimension: ResourceLocation): AffixOrigin = dimensions[dimension] ?: AffixOrigin.GLOBAL
+
+    // Bumblezone shares expedition drop rates, not the Nether/Aether pools or lucky quality.
+    fun usesFontDropRates(dimension: ResourceLocation): Boolean = dimension in dimensions || dimension == bumblezone
 
     fun materialOrigin(id: String): AffixOrigin = materials[id] ?: AffixOrigin.GLOBAL
 

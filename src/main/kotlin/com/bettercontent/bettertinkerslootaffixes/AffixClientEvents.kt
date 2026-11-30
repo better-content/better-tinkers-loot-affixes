@@ -22,6 +22,8 @@ internal object AffixClientEvents {
     private var armed: Armed? = null
     private var nonce = 0L
 
+    // Forge registers this annotated class, not the Kotlin object instance.
+    @JvmStatic
     @SubscribeEvent
     fun onMousePressed(event: ScreenEvent.MouseButtonPressed.Pre) {
         val screen = event.screen as? AbstractContainerScreen<*> ?: return
@@ -37,8 +39,9 @@ internal object AffixClientEvents {
                     event.isCanceled = true
                     return
                 }
-                if (armed == null && Screen.hasShiftDown() && TConAffixRewards.existingToolAffixes(hovered.item).isNotEmpty()) {
-                    openConfirmation(screen, false, hovered)
+                if (armed == null && Screen.hasShiftDown() && AffixCrafting.canTarget(hovered.item) &&
+                    TConAffixRewards.existingToolAffixes(hovered.item).isNotEmpty()) {
+                    openConfirmation(screen, request(screen, null, hovered))
                     event.isCanceled = true
                     return
                 }
@@ -59,14 +62,16 @@ internal object AffixClientEvents {
         }
         if (hovered == null || !isPlayerSlot(hovered, player.inventory) || !AffixCrafting.canTarget(hovered.item)) return
         event.isCanceled = true
+        val packet = request(screen, selected, hovered)
         if (selected.type == AffixCurrencyType.MUTATE) {
-            openConfirmation(screen, true, hovered)
+            openConfirmation(screen, packet)
             return
         }
-        send(screen, selected, hovered)
+        AffixNetwork.send(packet)
         if (!Screen.hasShiftDown() || source.count <= 1) armed = null
     }
 
+    @JvmStatic
     @SubscribeEvent
     fun onKeyPressed(event: ScreenEvent.KeyPressed.Pre) {
         if (event.keyCode == InputConstants.KEY_ESCAPE && armed != null) {
@@ -75,11 +80,13 @@ internal object AffixClientEvents {
         }
     }
 
+    @JvmStatic
     @SubscribeEvent
     fun onClosing(event: ScreenEvent.Closing) {
         if (event.screen is AbstractContainerScreen<*>) armed = null
     }
 
+    @JvmStatic
     @SubscribeEvent
     fun onForeground(event: ContainerScreenEvent.Render.Foreground) {
         val selected = armed ?: return
@@ -105,47 +112,30 @@ internal object AffixClientEvents {
         )
     }
 
-    private fun openConfirmation(parent: AbstractContainerScreen<*>, mutation: Boolean, target: Slot) {
-        val selected = armed
-        val title = if (mutation) Component.translatable("screen.better_tinkers_loot_affixes.mutate.title") else Component.translatable("screen.better_tinkers_loot_affixes.salvage.title")
-        val message = if (mutation) Component.translatable("screen.better_tinkers_loot_affixes.mutate.message") else Component.translatable("screen.better_tinkers_loot_affixes.salvage.message")
+    private fun openConfirmation(parent: AbstractContainerScreen<*>, packet: AffixInventoryActionPacket) {
+        val key = if (packet.salvage) "salvage" else "mutate"
+        val title = Component.translatable("screen.better_tinkers_loot_affixes.$key.title")
+        val message = Component.translatable("screen.better_tinkers_loot_affixes.$key.message")
         Minecraft.getInstance().execute {
             Minecraft.getInstance().setScreen(ConfirmScreen({ accepted ->
                 Minecraft.getInstance().setScreen(parent)
-                if (!accepted) {
-                    if (mutation) armed = null
-                    return@ConfirmScreen
-                }
-                if (mutation && selected != null) send(parent, selected, target)
-                else sendSalvage(parent, target)
                 armed = null
+                // Keep the fingerprint from the click: a server slot update can arrive during the dialog.
+                if (accepted) AffixNetwork.send(packet)
             }, title, message))
         }
     }
 
-    private fun send(screen: AbstractContainerScreen<*>, selected: Armed, target: Slot) {
-        AffixNetwork.send(AffixInventoryActionPacket(
+    private fun request(screen: AbstractContainerScreen<*>, selected: Armed?, target: Slot): AffixInventoryActionPacket =
+        AffixInventoryActionPacket(
             screen.menu.containerId,
-            selected.slot,
+            selected?.slot ?: -1,
             target.containerSlot,
-            selected.type.name,
+            selected?.type?.name.orEmpty(),
             AffixNetwork.fingerprint(target.item),
             nextNonce(),
-            false
-        ))
-    }
-
-    private fun sendSalvage(screen: AbstractContainerScreen<*>, target: Slot) {
-        AffixNetwork.send(AffixInventoryActionPacket(
-            screen.menu.containerId,
-            -1,
-            target.containerSlot,
-            "",
-            AffixNetwork.fingerprint(target.item),
-            nextNonce(),
-            true
-        ))
-    }
+            selected == null
+        )
 
     private fun nextNonce(): Long {
         // Wall-clock time keeps the sequence increasing when a client restarts while the server stays online.

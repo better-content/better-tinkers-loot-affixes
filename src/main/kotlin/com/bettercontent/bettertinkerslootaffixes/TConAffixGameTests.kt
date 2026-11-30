@@ -180,6 +180,56 @@ object TConAffixGameTests {
 
     @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 80)
     @JvmStatic
+    fun everyRegisteredCurrencyCommitsViaInventoryPacket(helper: GameTestHelper) {
+        val player = testPlayer(helper, "affix-currencies")
+        val part = checkNotNull(net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(
+            net.minecraft.resources.ResourceLocation("tconstruct:pick_head")
+        ) as? ToolPartItem)
+        val base = part.withMaterial(MaterialId("tconstruct", "wood"))
+        // Keep independently identifiable prefix and suffix tags to verify what each seal preserves.
+        fun roll(id: String): CompoundTag {
+            val definition = checkNotNull(TConAffixRewards.definition(id))
+            return TConAffixRewards.createAffix(definition, definition.tiers.last(), "tconstruct:pick_head", RandomSource.create(100L))
+        }
+        val prefix = roll("vital_temper")
+        val suffix = roll("of_long_service")
+        for (type in AffixCurrencyType.entries) {
+            val source = AffixItems.stack(type, 2)
+            helper.assertTrue(AffixItems.type(source) == type, "$type resolves to the wrong registered item")
+            val target = base.copy()
+            val before = if (type == AffixCurrencyType.ADD) emptyList() else listOf(prefix, suffix)
+            TConAffixRewards.writeToolAffixes(target, before)
+            player.inventory.setItem(0, source)
+            player.inventory.setItem(1, target)
+            player.random.setSeed(if (type == AffixCurrencyType.MUTATE) firstSeed { it < 0.35f } else 438L)
+            val packet = AffixInventoryActionPacket(player.containerMenu.containerId, 0, 1, type.name,
+                AffixNetwork.fingerprint(target), type.ordinal.toLong() + 1L, false)
+            AffixNetwork.handle(packet, player)
+            val after = TConAffixRewards.existingToolAffixes(target)
+            helper.assertTrue(source.count == 1, "$type did not consume exactly one of the registered items")
+            helper.assertTrue(part.getMaterial(target) == part.getMaterial(base) && target.count == 1,
+                "$type changed the surviving part's material or count")
+            val effectMatches = when (type) {
+                AffixCurrencyType.RECAST -> after.isNotEmpty() && after.none { it in before }
+                AffixCurrencyType.ADD -> after.size == 1
+                AffixCurrencyType.REMOVE -> after.size == 1 && after.single() in before
+                AffixCurrencyType.PRESERVE_PREFIXES -> prefix in after && suffix !in after &&
+                    after.count { it.getString("kind") == "prefix" } == 1 && after.any { it.getString("kind") == "suffix" }
+                AffixCurrencyType.PRESERVE_SUFFIXES -> suffix in after && prefix !in after &&
+                    after.count { it.getString("kind") == "suffix" } == 1 && after.any { it.getString("kind") == "prefix" }
+                AffixCurrencyType.MUTATE -> target.tag?.getBoolean(AffixCrafting.MUTATION_LOCKED_TAG) == true &&
+                    after.dropLast(1) == before && after.lastOrNull()?.getString("kind") == "implicit"
+            }
+            helper.assertTrue(effectMatches, "$type applied the wrong affix change: $after")
+            AffixNetwork.handle(packet, player)
+            helper.assertTrue(source.count == 1 && TConAffixRewards.existingToolAffixes(target) == after,
+                "$type changed the inventory again on replay")
+        }
+        helper.succeed()
+    }
+
+    @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 80)
+    @JvmStatic
     fun currenciesAndSalvageRespectTransactionalGuards(helper: GameTestHelper) {
         val base = TConAffixRewards.rollAffixedPart(RandomSource.create(991L), AffixOrigin.GLOBAL, "gametest")
         helper.assertTrue(base != null, "Could not create currency target")
@@ -311,8 +361,12 @@ object TConAffixGameTests {
         ) as? ToolPartItem
         helper.assertTrue(head != null, "TConstruct pick head is unavailable")
         val affixedHead = head!!.withMaterial(wood.identifier)
-        val damage = TConAffixRewards.createAffix("tconstruct:attack_damage", 0.10, "tconstruct:pick_head")
-        val incompatible = TConAffixRewards.createAffix("tconstruct:projectile_damage", 0.50, "tconstruct:pick_head")
+        fun roll(id: String): CompoundTag {
+            val definition = checkNotNull(TConAffixRewards.definition(id))
+            return TConAffixRewards.createAffix(definition, definition.tiers.first(), "tconstruct:pick_head", RandomSource.create(33L))
+        }
+        val damage = roll("vital_temper")
+        val incompatible = roll("straight_shot")
         TConAffixRewards.writeToolAffixes(affixedHead, listOf(damage, incompatible))
 
         helper.assertTrue(TConAffixRewards.transferAffixes(tool, listOf(affixedHead)), "Part affixes did not transfer to assembled tool")
@@ -327,6 +381,25 @@ object TConAffixGameTests {
         helper.assertTrue(toolStack.getUpgrades().getLevel(AffixModifiers.STAT_DRIVER.id) == 1, "Affix stat driver was not installed")
         helper.succeed()
     }
+
+    @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 2400)
+    @JvmStatic
+    fun affixMatrixCoversEverySlotDefinitionAndTier(helper: GameTestHelper) =
+        TConAffixMatrixGameTests.run(helper, TConAffixMatrixGameTests.Lane.SINGLE_TIERS)
+
+    @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 2400)
+    @JvmStatic
+    fun affixMatrixCoversLegalPairsAcrossSlots(helper: GameTestHelper) =
+        TConAffixMatrixGameTests.run(helper, TConAffixMatrixGameTests.Lane.PAIRS)
+
+    @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 2400)
+    @JvmStatic
+    fun affixMatrixCoversFullLoadoutsAndPersistence(helper: GameTestHelper) =
+        TConAffixMatrixGameTests.run(helper, TConAffixMatrixGameTests.Lane.LOADOUTS)
+
+    @GameTest(templateNamespace = "minecraft", template = "empty", timeoutTicks = 1200)
+    @JvmStatic
+    fun repeatedPartSwapsMatchFreshToolStats(helper: GameTestHelper) = TConAffixMatrixGameTests.runReparting(helper)
 
     private fun firstSeed(predicate: (Float) -> Boolean): Long {
         for (seed in 0L until 100_000L) {
@@ -355,11 +428,16 @@ object TConAffixGameTests {
         val part = reward.item as? ToolPartItem
         helper.assertTrue(part != null, "Reward is not a ToolPartItem")
         helper.assertTrue(part!!.getMaterial(reward) != IMaterial.UNKNOWN_ID, "Reward has an unknown material")
-        helper.assertTrue(TConAffixRewards.existingToolAffixes(reward).isNotEmpty(), "Reward has no affixes")
+        val affixes = TConAffixRewards.existingToolAffixes(reward)
+        helper.assertTrue(affixes.isNotEmpty(), "Reward has no affixes")
+        helper.assertTrue(affixes.all { affix ->
+            affix.contains("rolls") && !affix.contains(TConAffixRewards.SOURCE_SLOT) &&
+                !affix.contains("stat") && !affix.contains("percent") &&
+                (TConAffixRewards.rolls(affix).isNotEmpty() || TConAffixRewards.grantedModifiers(affix).isNotEmpty())
+        }, "Reward does not use the current part-affix format")
         val tag = reward.tag
         helper.assertTrue(tag != null, "Reward has no metadata")
-        helper.assertTrue(tag!!.getInt(AffixCrafting.DATA_VERSION_TAG) == AffixCrafting.DATA_VERSION, "Reward data version is not current")
-        helper.assertTrue(tag.getString(AffixCrafting.ORIGIN_TAG) == origin.id, "Reward origin does not match ${origin.id}")
+        helper.assertTrue(tag!!.getString(AffixCrafting.ORIGIN_TAG) == origin.id, "Reward origin does not match ${origin.id}")
         helper.assertTrue(tag.getString(AffixCrafting.PROVENANCE_TAG) == provenance, "Reward provenance does not match $provenance")
         helper.assertTrue(tag.getBoolean(AffixCrafting.NATURAL_TAG), "Reward is not marked natural")
         helper.assertTrue(tag.contains(AffixCrafting.SALVAGE_SEED_TAG), "Reward has no immutable salvage seed")

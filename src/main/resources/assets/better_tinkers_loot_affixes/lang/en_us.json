@@ -12,7 +12,7 @@
   "tooltip.better_tinkers_loot_affixes.currency.preserve_prefixes": "Keeps all prefixes and rerolls the entire suffix side.",
   "tooltip.better_tinkers_loot_affixes.currency.preserve_suffixes": "Keeps all suffixes and rerolls the entire prefix side.",
   "tooltip.better_tinkers_loot_affixes.currency.mutate": "Irreversibly improves or destroys the part.",
-  "tooltip.better_tinkers_loot_affixes.currency.use": "Right-click to select; left-click a part. Hold Shift to repeat.",
+  "tooltip.better_tinkers_loot_affixes.currency.use": "In your inventory, right-click this stack, then left-click a single Tinkers part. Hold Shift to repeat.",
   "tooltip.better_tinkers_loot_affixes.salvage_hint": "Shift-right-click in an inventory to strip and salvage.",
   "tooltip.better_tinkers_loot_affixes.material_profile": "Pack-authored material profile",
   "message.better_tinkers_loot_affixes.armed": "%s selected",

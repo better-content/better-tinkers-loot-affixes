@@ -159,16 +159,18 @@ class TConAffixRewardsTest {
     }
 
     @Test
-    fun mergeReplacesOnlyTheMatchingSourcePartAndCopiesTags() {
-        val oldHead = affix("tconstruct:attack_damage", 0.05, "tconstruct:pick_head")
-        val oldHandle = affix("tconstruct:durability", 0.10, "tconstruct:tool_handle")
-        val newHead = affix("tconstruct:mining_speed", 0.12, "tconstruct:pick_head")
-        val merged = TConAffixRewards.mergeAffixes(listOf(oldHead, oldHandle), listOf(newHead))
+    fun mergeReplacesOnlyTheMatchingSourceSlotAndCopiesTags() {
+        val layout = listOf("tconstruct:pick_head", "tconstruct:tool_handle")
+        val oldHead = affix("tconstruct:attack_damage", 0.05, layout[0], slot = 0)
+        val oldHandle = affix("tconstruct:durability", 0.10, layout[1], slot = 1)
+        val newHead = affix("tconstruct:mining_speed", 0.12, layout[0], slot = 0)
+        val merged = TConAffixRewards.mergePartSources(layout, listOf(oldHead, oldHandle), listOf(newHead), setOf(0))
 
-        assertEquals(listOf("tconstruct:tool_handle", "tconstruct:pick_head"), merged.map { it.getString("source_part") })
-        assertEquals(listOf("tconstruct:durability", "tconstruct:mining_speed"), merged.map { it.getString("stat") })
-        newHead.putDouble("percent", 0.99)
-        assertEquals(0.12, merged.last().getDouble("percent"))
+        assertEquals(layout, merged.map { it.getString("source_part") })
+        assertEquals(listOf(0, 1), merged.map { it.getInt(TConAffixRewards.SOURCE_SLOT) })
+        newHead.put("rolls", TConAffixRewards.rollList(listOf("tconstruct:mining_speed" to 0.99)))
+        assertEquals(listOf(listOf("tconstruct:mining_speed" to 0.12), listOf("tconstruct:durability" to 0.10)),
+            merged.map(TConAffixRewards::rolls))
     }
 
     @Test
@@ -182,6 +184,27 @@ class TConAffixRewardsTest {
         )
         assertEquals(1.32, multipliers.getFloat("tconstruct:attack_damage").toDouble(), 0.00001)
         assertEquals(1.15, multipliers.getFloat("tconstruct:mining_speed").toDouble(), 0.00001)
+    }
+
+    @Test
+    fun invalidOrOverflowingRollsCannotPoisonOtherMultipliers() {
+        val tag = TConAffixRewards.multiplierTag(listOf(
+            affix("tconstruct:attack_damage", 0.10, "test:head"),
+            affix("tconstruct:attack_damage", Double.NaN, "test:handle"),
+            affix("tconstruct:attack_damage", Double.POSITIVE_INFINITY, "test:binding"),
+            affix("tconstruct:attack_damage", -1.0, "test:binding"),
+            affix("tconstruct:durability", Double.MAX_VALUE, "test:head")
+        ))
+        assertEquals(setOf("tconstruct:attack_damage"), tag.allKeys)
+        assertEquals(1.10, tag.getFloat("tconstruct:attack_damage").toDouble(), 0.00001)
+    }
+
+    @Test
+    fun everyConfiguredModifierHasAnExplicitToolPolicy() {
+        TConAffixRewards.affixPool.flatMap { it.modifiers }.forEach { grant ->
+            assertTrue(TConAffixRewards.hasGrantPolicy(grant.id), grant.id)
+        }
+        assertFalse(TConAffixRewards.hasGrantPolicy("test:unknown"))
     }
 
     @Test
@@ -225,11 +248,42 @@ class TConAffixRewardsTest {
 
     @Test
     fun mergeWithNoReplacementDoesNotMutateExistingAffixes() {
-        val existing = affix("tconstruct:durability", 0.10, "tconstruct:tool_handle")
-        val merged = TConAffixRewards.mergeAffixes(listOf(existing), emptyList())
-        existing.putDouble("percent", 0.50)
-        assertFalse(merged.isEmpty())
-        assertEquals(0.10, merged.single().getDouble("percent"))
+        val existing = affix("tconstruct:durability", 0.10, "tconstruct:tool_handle", slot = 0)
+        val merged = TConAffixRewards.mergePartSources(listOf("tconstruct:tool_handle"), listOf(existing), emptyList(), emptySet())
+        existing.put("rolls", TConAffixRewards.rollList(listOf("tconstruct:durability" to 0.50)))
+        assertEquals(listOf("tconstruct:durability" to 0.10), TConAffixRewards.rolls(merged.single()))
+    }
+
+    @Test
+    fun plainReplacementRemovesOnlyItsPhysicalSlot() {
+        val layout = listOf("tconstruct:bow_limb", "tconstruct:bow_limb", "tconstruct:bow_grip")
+        val first = affix("tconstruct:draw_speed", 0.10, layout[0], slot = 0)
+        val second = affix("tconstruct:draw_speed", 0.20, layout[1], slot = 1)
+        val result = TConAffixRewards.mergePartSources(layout, listOf(first, second), emptyList(), setOf(1))
+        assertEquals(listOf(first), result)
+    }
+
+    @Test
+    fun sourcesRequireAValidPhysicalSlotAndMatchingPartType() {
+        val layout = listOf("tconstruct:bow_limb", "tconstruct:bow_limb", "tconstruct:bow_grip")
+        val valid = affix("tconstruct:draw_speed", 0.10, layout[1], slot = 1)
+        val unindexed = affix("tconstruct:durability", 0.20, layout[2])
+        val wrongType = affix("tconstruct:durability", 0.30, layout[2], slot = 0)
+        val outOfBounds = affix("tconstruct:draw_speed", 0.40, layout[0], slot = 3)
+        val misplacedIncoming = affix("tconstruct:draw_speed", 0.50, layout[1], slot = 1)
+        val merged = TConAffixRewards.mergePartSources(layout, listOf(valid, unindexed, wrongType, outOfBounds),
+            listOf(misplacedIncoming), setOf(0))
+        assertEquals(listOf(valid), merged)
+    }
+
+    @Test
+    fun statRollsRequireTheRollList() {
+        val flat = CompoundTag().apply {
+            putString("stat", "tconstruct:durability")
+            putDouble("percent", 0.20)
+        }
+        assertTrue(TConAffixRewards.rolls(flat).isEmpty())
+        assertTrue(TConAffixRewards.multiplierTag(listOf(flat)).isEmpty)
     }
 
     @Test
@@ -248,6 +302,9 @@ class TConAffixRewardsTest {
         assertEquals(original, AffixInventoryActionPacket.decode(buffer))
     }
 
-    private fun affix(stat: String, percent: Double, sourcePart: String): CompoundTag =
-        TConAffixRewards.createAffix(stat, percent, sourcePart)
+    private fun affix(stat: String, percent: Double, sourcePart: String, slot: Int? = null): CompoundTag = CompoundTag().apply {
+        putString("source_part", sourcePart)
+        if (slot != null) putInt(TConAffixRewards.SOURCE_SLOT, slot)
+        put("rolls", TConAffixRewards.rollList(listOf(stat to percent)))
+    }
 }
