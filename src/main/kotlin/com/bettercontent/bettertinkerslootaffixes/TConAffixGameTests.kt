@@ -8,16 +8,20 @@ import net.minecraft.server.level.ServerPlayer
 import net.minecraft.util.RandomSource
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.TooltipFlag
 import net.minecraftforge.gametest.GameTestHolder
 import net.minecraftforge.gametest.PrefixGameTestTemplate
 import slimeknights.tconstruct.library.materials.definition.IMaterial
 import slimeknights.tconstruct.library.materials.definition.MaterialId
 import slimeknights.tconstruct.library.materials.definition.MaterialVariant
 import slimeknights.tconstruct.library.materials.MaterialRegistry
+import slimeknights.mantle.client.TooltipKey
+import slimeknights.tconstruct.library.modifiers.ModifierHooks
 import slimeknights.tconstruct.library.tools.item.IModifiable
 import slimeknights.tconstruct.library.tools.nbt.MaterialNBT
 import slimeknights.tconstruct.library.tools.nbt.ToolStack
 import slimeknights.tconstruct.library.tools.part.ToolPartItem
+import slimeknights.tconstruct.library.tools.stat.ToolStats
 import java.util.UUID
 
 @GameTestHolder(TConAffixesMod.MOD_ID)
@@ -379,6 +383,28 @@ object TConAffixGameTests {
             "Transferred damage multiplier was not persisted"
         )
         helper.assertTrue(toolStack.getUpgrades().getLevel(AffixModifiers.STAT_DRIVER.id) == 1, "Affix stat driver was not installed")
+
+        val hybrid = roll("of_clean_geometry")
+        val rolls = TConAffixRewards.rolls(hybrid).toMap()
+        val speed = ToolStats.ATTACK_SPEED
+        val mining = ToolStats.MINING_SPEED
+        val baseSpeed = toolStack.stats.get(speed)
+        val baseMining = toolStack.stats.get(mining)
+        TConAffixRewards.writeToolAffixes(affixedHead, listOf(hybrid))
+        TConAffixRewards.transferAffixes(tool, listOf(affixedHead))
+        val updated = ToolStack.from(tool)
+        val entry = updated.modifierList.single { it.id == AffixModifiers.STAT_DRIVER.id }
+        val hook = entry.getHook(ModifierHooks.TOOLTIP)
+        val miningRow = mining.formatValue((baseMining * (1 + rolls.getValue("tconstruct:mining_speed"))).toFloat())
+        val speedRow = speed.formatValue((baseSpeed * (1 + rolls.getValue("tconstruct:attack_speed"))).toFloat())
+        for (key in listOf(TooltipKey.NORMAL, TooltipKey.SHIFT)) {
+            val rows = mutableListOf(mining.formatValue(updated.stats.get(mining)))
+            hook.addTooltip(updated, entry, null, rows, key, TooltipFlag.Default.NORMAL)
+            helper.assertTrue(rows == listOf(miningRow), "Tooltip changed mining twice or added an absent speed row")
+            rows.add(speed.formatValue(updated.stats.get(speed)))
+            hook.addTooltip(updated, entry, null, rows, key, TooltipFlag.Default.NORMAL)
+            helper.assertTrue(rows == listOf(miningRow, speedRow), "Tooltip did not show the affixed mining and melee speeds")
+        }
         helper.succeed()
     }
 

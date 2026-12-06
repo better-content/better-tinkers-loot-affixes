@@ -100,15 +100,16 @@ internal object AffixClientEvents {
             isPlayerSlot(slot, player.inventory) && (slot.containerSlot == selected.slot || AffixCrafting.canTarget(slot.item))
         }.forEach { slot ->
             val color = if (slot.containerSlot == selected.slot) 0x80FFD54F.toInt() else 0x6035D7FF
-            event.guiGraphics.fill(screen.guiLeft + slot.x, screen.guiTop + slot.y, screen.guiLeft + slot.x + 16, screen.guiTop + slot.y + 16, color)
+            // Forge's foreground pose is already translated to the container origin.
+            event.guiGraphics.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, color)
         }
-        event.guiGraphics.drawString(
-            Minecraft.getInstance().font,
+        val font = Minecraft.getInstance().font
+        event.guiGraphics.drawCenteredString(
+            font,
             Component.translatable("message.better_tinkers_loot_affixes.targeting").withStyle(ChatFormatting.AQUA),
-            screen.guiLeft,
-            screen.guiTop - 11,
-            0xFFFFFF,
-            true
+            screen.width / 2 - screen.guiLeft,
+            screen.height - screen.guiTop - font.lineHeight - 4,
+            0xFFFFFF
         )
     }
 

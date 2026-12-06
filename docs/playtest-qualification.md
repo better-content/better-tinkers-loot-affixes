@@ -62,6 +62,12 @@ The post-fix `./gradlew --offline --no-daemon verifyFull` passed **34 JVM tests*
 
 `./gradlew --offline --no-daemon verifyFull` passed **36 JVM tests** and **all 13 native GameTests** (`run-gametest/attempts/350eb7e7-f942-4b18-8ad1-92854abcf293/logs/latest.log`). The rate tests verify ordinary versus Font defaults, Bumblezone rate parity without a new origin pool, and the Ratlantis kill exclusion. The fresh Forge fixture's generated config matched the pack's `defaultconfigs/better_tinkers_loot_affixes-server.toml`. This checks settings and routing, not a measured drop sample in a loaded Bumblezone or packaged build.
 
+## Station stat display — standalone verification
+
+Before the result fix, the native station regression showed `Mining Speed: 8.46` on the panel's tool but `10.33` on the taken pickaxe. Affixes were transferred on pickup, after the panel had read its result. The native station now computes one detached affixed result for the panel and result slot; the crafting event remains the fallback for other containers. `verifyFull` passed, including all 13 Forge GameTests.
+
+With a real Forge client on a disposable standalone dedicated server, replacing a plain rock pick head with an otherwise identical +6% Delver's Cut head changed the open station preview from **4** to **4.24** (wooden handle and binding). After shift-click pickup, the server stack had `tic_stats["tconstruct:mining_speed"] = 4.24f`; the client's Shift tooltip and the station panel after reinsertion both displayed **4.24**. Screenshots: `/tmp/btla-station-gui.JleQTa/{baseline-panel,affixed-panel,shot-finished-tooltip,shot-finished-station}.png`. This was a source fixture, not a packaged-client check or an existing-world migration.
+
 ## Remaining qualification gaps
 
 1. **Repository native:** NBT round-trips serialize stacks in memory, not a shared-world restart and inventory reload. End-to-end chest injection, hostile-spawn eligibility/drop attribution, casting-table transfer, full inventory/drop fallback and salvage across reconnect still require separate scenarios.

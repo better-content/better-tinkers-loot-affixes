@@ -627,7 +627,7 @@ internal object TConAffixMatrixGameTests {
             return Pick(target.partIds.indexOf("tconstruct:$part"), def, if (def.stats.isEmpty()) unique else def.tiers.first())
         }
         val old = effects(target, listOf(pick("pick_head", "vital_temper"), pick("tool_binding", "waycleaver"),
-            pick("tool_binding", "patient_core")), stats)
+            pick("tool_binding", "patient_core"), pick("tool_binding", "delvers_cut")), stats)
         val replacementPick = pick("tool_binding", "laminated_guard")
         // Exercise the actual server station commit once. The broad matrix uses the same Forge
         // event without placing thousands of stations or needing a client menu.
@@ -636,7 +636,12 @@ internal object TConAffixMatrixGameTests {
         affixedInputs(target, old).forEachIndexed { slot, input -> station.setItem(TinkerStationBlockEntity.INPUT_SLOT + slot, input) }
         val stack = station.calcResult(player).copy()
         check(stack.item == target.baseline.item) { "Tinker Station did not produce the expected pickaxe" }
+        assertEffects(target, stack, old, stats, report, "station result before pickup")
+        val speed = ToolStats.MINING_SPEED
+        val panelRow = speed.formatValue(checkNotNull(station.result).tool.stats.get(speed))
         station.craftingResult.craftResult(player, stack, stack.count)
+        report.expect(panelRow == speed.formatValue(ToolStack.from(stack).stats.get(speed)), target,
+            "station mining speed display") { "Panel: ${panelRow.string}; taken tool: ${speed.formatValue(ToolStack.from(stack).stats.get(speed)).string}" }
         report.expect(target.inputs.indices.all { station.getItem(TinkerStationBlockEntity.INPUT_SLOT + it).isEmpty },
             target, "station consumes parts") { "Station did not consume the pickaxe parts" }
         assertEffects(target, stack, old, stats, report, "station commit")

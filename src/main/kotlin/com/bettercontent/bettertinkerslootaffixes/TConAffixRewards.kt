@@ -29,6 +29,7 @@ import slimeknights.tconstruct.library.tools.nbt.StatsNBT
 import slimeknights.tconstruct.library.tools.nbt.ToolStack
 import slimeknights.tconstruct.library.tools.part.IToolPart
 import slimeknights.tconstruct.library.tools.part.ToolPartItem
+import slimeknights.tconstruct.tables.block.entity.inventory.TinkerStationContainerWrapper
 import kotlin.math.roundToInt
 
 object TConAffixRewards {
@@ -340,8 +341,9 @@ object TConAffixRewards {
         val result = event.crafting
         if (!isBuiltTConTool(result)) return
         val station = event.inventory as? ITinkerStationContainer
+        // The native station result is already affixed before pickup (including shift-click).
         if (station == null) transferAffixes(result, collectInputStacks(event.inventory))
-        else transferStationAffixes(result, station)
+        else if (station !is TinkerStationContainerWrapper) transferStationAffixes(result, station)
     }
 
     @SubscribeEvent
@@ -562,7 +564,17 @@ object TConAffixRewards {
         }
     }
 
-    private fun transferStationAffixes(result: ItemStack, inventory: ITinkerStationContainer) {
+    /** A detached result for both the panel and pickup; never mutate an input while previewing. */
+    @JvmStatic
+    fun affixedStationResult(result: ItemStack, inventory: ITinkerStationContainer): ItemStack? {
+        if (!isBuiltTConTool(result)) return null
+        if (result.tag?.contains(SOURCE_AFFIXES_TAG) != true && (0 until inventory.inputCount).none {
+                inventory.getInput(it).tag?.contains(AFFIXES_TAG) == true
+            }) return null
+        return result.copy().takeIf { transferStationAffixes(it, inventory) }
+    }
+
+    private fun transferStationAffixes(result: ItemStack, inventory: ITinkerStationContainer): Boolean {
         val layout = partLayout(result)
         val original = inventory.tinkerableStack
         val after = ToolStack.from(result)
@@ -573,22 +585,21 @@ object TConAffixRewards {
                 if (input.isEmpty || partId(input.item) != layout[slot] || slot >= after.materials.size() ||
                     !after.getMaterial(slot).sameVariant(part.getMaterial(input))) null else slot to input
             }.toMap()
-            replacePartAffixes(result, layout, parts)
-            return
+            return replacePartAffixes(result, layout, parts)
         }
         // Forge fires before inputs are consumed. Use the material transition TCon actually
         // committed, not the input position alone: matching duplicate parts can be in either slot,
         // and an identical material can be consumed purely for repair without replacing the part.
-        if (original.item != result.item || !isBuiltTConTool(original)) return
+        if (original.item != result.item || !isBuiltTConTool(original)) return false
         val before = ToolStack.from(original)
-        if (before.materials.size() != after.materials.size()) return
+        if (before.materials.size() != after.materials.size()) return false
         val changed = (0 until after.materials.size()).singleOrNull { slot ->
             !before.getMaterial(slot).sameVariant(after.getMaterial(slot).variant)
-        } ?: return
-        val input = (0 until inventory.inputCount).map(inventory::getInput).filterNot(ItemStack::isEmpty).singleOrNull() ?: return
-        val part = input.item as? IToolPart ?: return
-        if (partId(input.item) != layout.getOrNull(changed) || !after.getMaterial(changed).sameVariant(part.getMaterial(input))) return
-        replacePartAffixes(result, layout, mapOf(changed to input))
+        } ?: return false
+        val input = (0 until inventory.inputCount).map(inventory::getInput).filterNot(ItemStack::isEmpty).singleOrNull() ?: return false
+        val part = input.item as? IToolPart ?: return false
+        if (partId(input.item) != layout.getOrNull(changed) || !after.getMaterial(changed).sameVariant(part.getMaterial(input))) return false
+        return replacePartAffixes(result, layout, mapOf(changed to input))
     }
 
     internal fun transferAffixes(result: ItemStack, inputs: Iterable<ItemStack>): Boolean {
