@@ -15,6 +15,27 @@ import kotlin.test.assertTrue
 
 class TConAffixRewardsTest {
     @Test
+    fun qualifiedAffixTooltipsKeepRollsAndDescribeEachEffectWithoutChangingSavedNames() {
+        fun sample(id: String): CompoundTag {
+            val definition = TConAffixRewards.affixPool.single { it.id == id }
+            return TConAffixRewards.createAffix(definition, definition.tiers.first(), "tconstruct:pick_head", RandomSource.create(7))
+        }
+        val hybrid = sample("fontbound_assault")
+        val authored = TConAffixRewards.formatAffixLine(hybrid)
+        hybrid.putString("name", "better_tinkers_loot_affixes:fontbound_assault")
+        val saved = hybrid.copy()
+        assertEquals(authored, TConAffixRewards.formatAffixLine(hybrid))
+        fun keys(tag: CompoundTag) = TConAffixRewards.affixDescriptions(tag).map {
+            (it.contents as net.minecraft.network.chat.contents.TranslatableContents).key
+        }
+        assertEquals(listOf("tool_stat.tconstruct.attack_damage.description", "tool_stat.tconstruct.attack_speed.description"), keys(hybrid))
+        assertEquals(saved, hybrid)
+        assertEquals(listOf("modifier.tconstruct.autosmelt.description"), keys(sample("charward")))
+        hybrid.putString("name", "tconstruct:attack_damage")
+        assertTrue(TConAffixRewards.formatAffixLine(hybrid).contains("Attack Damage:"))
+    }
+
+    @Test
     fun compatibleMaterialRollRenormalizesAcrossNonEmptyTiers() {
         val candidates = mapOf(
             1 to emptyList(),

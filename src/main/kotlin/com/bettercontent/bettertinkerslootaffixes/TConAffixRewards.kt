@@ -359,6 +359,7 @@ object TConAffixRewards {
                     else -> ChatFormatting.LIGHT_PURPLE
                 }
             )
+            event.toolTip.addAll(affixDescriptions(affix))
         }
         val tag = event.itemStack.tag ?: return
         tag.getString(AffixCrafting.PROVENANCE_TAG).takeIf(String::isNotBlank)?.let { provenance ->
@@ -965,9 +966,26 @@ object TConAffixRewards {
         return (stats + modifiers).joinToString(", ")
     }
 
-    private fun formatAffixLine(affix: CompoundTag): String {
+    internal fun affixDescriptions(affix: CompoundTag): List<Component> = buildList {
+        fun describe(type: String, id: String, fallback: String) {
+            val key = ResourceLocation.tryParse(id)?.toLanguageKey(type)?.plus(".description")
+            val text = if (key == null) Component.literal(fallback) else Component.translatableWithFallback(key, fallback)
+            add(text.withStyle(ChatFormatting.GRAY))
+        }
+        for ((id, _) in rolls(affix)) {
+            describe("tool_stat", id, "Increases ${statDisplayName(id)} on compatible equipment.")
+        }
+        for (grant in grantedModifiers(affix)) {
+            describe("modifier", grant.id, "Grants ${modifierDisplayName(grant.id)} on compatible equipment.")
+        }
+    }
+
+    internal fun formatAffixLine(affix: CompoundTag): String {
         val tier = affix.getInt("tier").takeIf { it > 0 }?.let { "T$it " } ?: ""
-        val name = affix.getString("name").ifBlank { "Font Affix" }
+        val stored = affix.getString("name")
+        val id = if (':' in stored) ResourceLocation.tryParse(stored) else null
+        val name = if (id != null) affixPool.firstOrNull { it.id == id.path }?.name ?: statDisplayName(stored)
+                   else stored.ifBlank { "Font Affix" }
         return "$tier$name: ${rollsDisplay(affix)}"
     }
 
