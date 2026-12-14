@@ -14,8 +14,8 @@ ext {
 apply from: file('gradle/forge-module.gradle')
 
 dependencies {
-    def mantleDep = 'curse.maven:mantle-74924:7563777'
-    def tconstructDep = 'curse.maven:tinkers-construct-74072:7449219'
+    def mantleDep = 'curse.maven:mantle-74924:9446748'
+    def tconstructDep = 'curse.maven:tinkers-construct-74072:8944121'
     compileOnly fg.deobf(mantleDep)
     compileOnly fg.deobf(tconstructDep)
     runtimeOnly fg.deobf(mantleDep)

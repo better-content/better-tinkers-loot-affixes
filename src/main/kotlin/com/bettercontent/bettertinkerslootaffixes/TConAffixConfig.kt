@@ -18,19 +18,19 @@ object TConAffixConfig {
     private val DEFAULT_TIER_1_MATERIALS = listOf(
         "tconstruct:bamboo", "tconstruct:bone", "tconstruct:cactus", "tconstruct:chorus",
         "tconstruct:copper", "tconstruct:feather", "tconstruct:flint", "tconstruct:leather",
-        "tconstruct:leaves", "tconstruct:paper", "tconstruct:phantom", "tconstruct:rock", "tconstruct:string",
+        "tconstruct:leaves", "tconstruct:paper", "tconstruct:rock", "tconstruct:string",
         "tconstruct:vine", "tconstruct:wood", "tconstruct:wool"
     )
     private val DEFAULT_TIER_2_MATERIALS = listOf(
-        "tconstruct:aluminum", "tconstruct:amethyst", "tconstruct:blaze", "tconstruct:earthslime",
+        "tconstruct:aluminum", "tconstruct:amethyst", "tconstruct:earthslime",
         "tconstruct:glass", "tconstruct:gold", "tconstruct:gunpowder", "tconstruct:iron",
-        "tconstruct:ironwood", "tconstruct:lead", "tconstruct:necrotic_bone", "tconstruct:osmium", "tconstruct:prismarine",
+        "tconstruct:ironwood", "tconstruct:lead", "tconstruct:necrotic_bone", "tconstruct:osmium", "tconstruct:phantom", "tconstruct:prismarine",
         "tconstruct:scorched_stone", "tconstruct:seared_stone", "tconstruct:silver", "tconstruct:skyslime",
         "tconstruct:slimeball", "tconstruct:slimeskin", "tconstruct:slimewood",
         "tconstruct:twisting_vine", "tconstruct:venombone", "tconstruct:weeping_vine", "tconstruct:whitestone"
     )
     private val DEFAULT_TIER_3_MATERIALS = listOf(
-        "tconstruct:amethyst_bronze", "tconstruct:bronze", "tconstruct:cobalt", "tconstruct:constantan",
+        "tconstruct:amethyst_bronze", "tconstruct:blaze", "tconstruct:bronze", "tconstruct:cobalt", "tconstruct:constantan",
         "tconstruct:darkthread", "tconstruct:electrum", "tconstruct:glowstone", "tconstruct:ice", "tconstruct:ichor",
         "tconstruct:ichorskin", "tconstruct:invar", "tconstruct:magma", "tconstruct:magnetite", "tconstruct:nahuatl",
         "tconstruct:necronium", "tconstruct:obsidian", "tconstruct:pewter", "tconstruct:pig_iron",
@@ -38,7 +38,7 @@ object TConAffixConfig {
         "tconstruct:steel", "tconstruct:steeleaf"
     )
     private val DEFAULT_TIER_4_MATERIALS = listOf(
-        "tconstruct:ancient_hide", "tconstruct:blazewood", "tconstruct:blazing_bone", "tconstruct:cinderslime",
+        "tconstruct:blazewood", "tconstruct:blazing_bone", "tconstruct:cinderslime",
         "tconstruct:dragon_scale", "tconstruct:enderslime",
         "tconstruct:fiery", "tconstruct:hepatizon", "tconstruct:knightly", "tconstruct:knightmetal",
         "tconstruct:manyullyn", "tconstruct:queens_slime", "tconstruct:shulker"
